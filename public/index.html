@@ -1,0 +1,156 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Quick File Share</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body{font-family:system-ui,Arial,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
+      header{display:flex;align-items:center;justify-content:space-between}
+      ul{padding-left:1rem}
+      .card{border:1px solid #ddd;border-radius:12px;padding:1rem;margin:.5rem 0}
+      .muted{color:#666;font-size:.9rem}
+      button{cursor:pointer}
+      .drop-zone{border:2px dashed #ccc;border-radius:8px;padding:2rem;text-align:center;cursor:pointer;transition:all 0.3s ease;background:#fafafa}
+      .drop-zone:hover{border-color:#007bff;background:#f0f8ff}
+      .drop-zone.dragover{border-color:#007bff;background:#e6f3ff;transform:scale(1.02)}
+      .drop-content p{margin:0;font-size:1.1rem;color:#666}
+      .drop-zone.dragover .drop-content p{color:#007bff}
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Quick File Share</h1>
+      <a href="/files" target="_blank" class="muted">Browse Files</a>
+    </header>
+
+    <section class="card">
+      <div id="dropZone" class="drop-zone">
+        <div class="drop-content">
+          <p>📁 Drag & drop files here or click to browse</p>
+          <input type="file" name="file" id="fileInput" style="display: none;" />
+        </div>
+      </div>
+      <form id="uploadForm" style="display: none;">
+        <input type="file" name="file" required />
+        <button type="submit">Upload</button>
+      </form>
+      <p id="msg" class="muted"></p>
+    </section>
+
+    <section class="card">
+      <h2>Files</h2>
+      <ul id="list"></ul>
+    </section>
+
+    <script>
+      const listEl = document.getElementById("list");
+      const msgEl = document.getElementById("msg");
+      const dropZone = document.getElementById("dropZone");
+      const fileInput = document.getElementById("fileInput");
+      const uploadForm = document.getElementById("uploadForm");
+      
+      const fmt = (bytes) => {
+        const units = ["B","KB","MB","GB"]; let i=0;
+        while(bytes>=1024 && i<units.length-1){bytes/=1024;i++}
+        return `${bytes.toFixed(1)} ${units[i]}`;
+      };
+
+      async function refresh() {
+        const res = await fetch("/api/files");
+        const files = await res.json();
+        listEl.innerHTML = "";
+        files.forEach(f => {
+          const li = document.createElement("li");
+          li.innerHTML = `<a href="/download/${encodeURIComponent(f.name)}">${f.name}</a>
+                          <span class="muted"> — ${fmt(f.size)} • ${new Date(f.mtime).toLocaleString()}</span>`;
+          listEl.appendChild(li);
+        });
+      }
+      refresh();
+
+      // Drag and drop functionality
+      dropZone.addEventListener("click", () => fileInput.click());
+      
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("dragover");
+      });
+      
+      dropZone.addEventListener("dragleave", () => {
+        dropZone.classList.remove("dragover");
+      });
+      
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("dragover");
+        const files = e.dataTransfer.files;
+        if (files.length > 0) {
+          uploadFile(files[0]);
+        }
+      });
+      
+      fileInput.addEventListener("change", (e) => {
+        if (e.target.files.length > 0) {
+          uploadFile(e.target.files[0]);
+        }
+      });
+
+      async function uploadFile(file) {
+        msgEl.textContent = "Uploading...";
+        const fd = new FormData();
+        fd.append("file", file);
+        
+        try {
+          const res = await fetch("/upload", { method: "POST", body: fd });
+          
+          // Check if response is ok
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+          }
+          
+          // Check if response has content
+          const text = await res.text();
+          if (!text) {
+            throw new Error("Empty response from server");
+          }
+          
+          // Try to parse JSON
+          let data;
+          try {
+            data = JSON.parse(text);
+          } catch (parseError) {
+            console.error("Response text:", text);
+            throw new Error(`Invalid JSON response: ${parseError.message}`);
+          }
+          
+          if (data.ok) {
+            msgEl.textContent = `Uploaded: ${data.filename}`;
+            fileInput.value = "";
+            refresh();
+          } else {
+            msgEl.textContent = `Error: ${data.error || "Failed"}`;
+          }
+        } catch (error) {
+          console.error("Upload error:", error);
+          msgEl.textContent = `Error: ${error.message}`;
+        }
+      }
+
+      document.getElementById("uploadForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        msgEl.textContent = "Uploading...";
+        const fd = new FormData(e.target);
+        const res = await fetch("/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (data.ok) {
+          msgEl.textContent = `Uploaded: ${data.filename}`;
+          e.target.reset();
+          refresh();
+        } else {
+          msgEl.textContent = `Error: ${data.error || "Failed"}`;
+        }
+      });
+    </script>
+  </body>
+</html>
